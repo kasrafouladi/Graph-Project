@@ -1,0 +1,62 @@
+Loading model: cane_best.pt
+Loaded 806 graphs
+Connected: 262  Disconnected: 544
+
+=== Connected graphs (262) ===
+Model                        n=262   MAE=0.0308  RMSE=0.0444  R2=0.9943  maxErr=0.2317
+Baseline: log2(n)            n=262   MAE=2.6421  RMSE=2.7473  R2=-20.6267  maxErr=4.0824
+Baseline: 0.5log2n           n=262   MAE=0.7432  RMSE=0.8539  R2=-1.0894  maxErr=1.6787
+
+=== Disconnected graphs (544) ===
+Model (aggregated)           n=544   MAE=0.0185  RMSE=0.0330  R2=0.7940  maxErr=0.2758
+
+=== Per-family (connected) ===
+  ba                         n=90    MAE=0.0240  RMSE=0.0318  R2=0.9874  maxErr=0.0869
+  complete_bipartite         n=36    MAE=0.0239  RMSE=0.0287  R2=0.8218  maxErr=0.0749
+  er                         n=106   MAE=0.0445  RMSE=0.0607  R2=0.9881  maxErr=0.2317
+  tree                       n=30    MAE=0.0109  RMSE=0.0147  R2=0.0825  maxErr=0.0417
+
+=== Per-size (connected) ===
+  n=8                        n=34    MAE=0.0264  RMSE=0.0324  R2=0.9916  maxErr=0.0749
+  n=10                       n=2     MAE=0.0509  RMSE=0.0509  R2=0.0000  maxErr=0.0509
+  n=12                       n=38    MAE=0.0224  RMSE=0.0302  R2=0.9961  maxErr=0.0744
+  n=14                       n=4     MAE=0.0197  RMSE=0.0199  R2=0.8936  maxErr=0.0225
+  n=16                       n=45    MAE=0.0258  RMSE=0.0352  R2=0.9954  maxErr=0.0982
+  n=18                       n=6     MAE=0.0129  RMSE=0.0157  R2=0.9725  maxErr=0.0233
+  n=20                       n=43    MAE=0.0321  RMSE=0.0463  R2=0.9944  maxErr=0.1581
+  n=22                       n=4     MAE=0.0267  RMSE=0.0268  R2=-0.2276  maxErr=0.0287
+  n=24                       n=43    MAE=0.0381  RMSE=0.0593  R2=0.9925  maxErr=0.2317
+  n=26                       n=2     MAE=0.0412  RMSE=0.0412  R2=0.0000  maxErr=0.0412
+  n=28                       n=41    MAE=0.0411  RMSE=0.0570  R2=0.9938  maxErr=0.1554
+
+=== Per-family (disconnected) ===
+  er                         n=44    MAE=0.0705  RMSE=0.0971  R2=0.8304  maxErr=0.2758
+  union                      n=500   MAE=0.0140  RMSE=0.0188  R2=0.4286  maxErr=0.0841
+
+=== Timing ===
+Model inference (connected):   2.859 ms/graph
+Model inference (disconnected): 2.096 ms/graph
+Exact solver (n<=20 only):     560.221 ms/graph  (over 66 graphs)
+
+=== Top-10 worst predictions (connected) ===
+  er                 n=24  truth=3.2216  pred=2.9900  |err|=0.2317
+  er                 n=20  truth=2.8592  pred=2.7011  |err|=0.1581
+  er                 n=28  truth=3.0893  pred=2.9338  |err|=0.1554
+  er                 n=24  truth=2.6396  pred=2.4849  |err|=0.1547
+  er                 n=28  truth=3.0366  pred=2.8936  |err|=0.1431
+  er                 n=24  truth=3.0028  pred=2.8626  |err|=0.1402
+  er                 n=28  truth=3.0699  pred=2.9493  |err|=0.1206
+  er                 n=28  truth=3.0318  pred=2.9205  |err|=0.1114
+  er                 n=20  truth=2.7732  pred=2.6688  |err|=0.1044
+  er                 n=24  truth=2.3936  pred=2.2935  |err|=0.1002
+
+=== In-distribution sanity checks ===
+Solver K_{4,4}:     1.000000  (expect 1.000000)
+K_{4,4}:            pred=0.9251  truth=1.0000  err=-0.0749
+K_{6,4}:            pred=0.9201  truth=0.9710  err=-0.0509
+K_{4,4} U K_{4,4}:  pred=0.9251  truth=1.0000  err=-0.0749
+K_{6,4} U K_{4,6}:  pred=0.9201  truth=0.9710  err=-0.0509
+P_8:                pred=1.0338  truth=1.0000  err=0.0338
+P_8 U P_8:          pred=1.0338  truth=1.0000  err=0.0338
+
+Predictions saved to eval_predictions.csv

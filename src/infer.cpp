@@ -1,4 +1,4 @@
-#include "cane_model.hpp"
+#include "../include/cane_model.hpp"
 #include <bits/stdc++.h>
 using namespace std;
 using namespace korner;
