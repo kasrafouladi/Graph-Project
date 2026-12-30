@@ -1,0 +1,30 @@
+Loaded 806 graphs
+Connected: 262  Disconnected: 544
+Train: 222  Val: 40
+epoch   0  train 0.519983  val 0.054393
+epoch  10  train 0.085731  val 0.233363
+epoch  20  train 0.013947  val 0.022728
+epoch  30  train 0.007818  val 0.010157
+epoch  40  train 0.007631  val 0.012356
+epoch  50  train 0.010457  val 0.016391
+epoch  60  train 0.006157  val 0.002898
+epoch  70  train 0.008452  val 0.003576
+epoch  80  train 0.005023  val 0.003368
+epoch  90  train 0.004552  val 0.003435
+epoch 100  train 0.003660  val 0.004199
+epoch 110  train 0.002913  val 0.003916
+epoch 120  train 0.003132  val 0.005750
+epoch 130  train 0.002874  val 0.004514
+epoch 140  train 0.003412  val 0.003050
+epoch 150  train 0.003695  val 0.003592
+epoch 160  train 0.003076  val 0.004434
+epoch 170  train 0.003995  val 0.004653
+epoch 180  train 0.002777  val 0.003679
+epoch 190  train 0.003781  val 0.003732
+epoch 199  train 0.001690  val 0.003401
+
+=== Baseline GNN — connected (whole-graph) ===
+MAE=0.030198  RMSE=0.040656  R2=0.995264  max=0.140775
+
+=== Baseline GNN — disconnected (whole-graph, NO decomposition) ===
+MAE=0.030204  RMSE=0.062403  R2=0.262556  max=0.604601

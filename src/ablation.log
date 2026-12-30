@@ -1,0 +1,11 @@
+Connected: 262  Disconnected: 544
+Train: 222  Val: 40
+
+variant               conn MAE    conn R2   disc MAE    disc R2   
+------------------------------------------------------------------
+full CANE             0.0437      0.9911    0.0439      0.4715    
+no ratio              0.0394      0.9921    0.0422      0.5945    
+no graph features     0.0361      0.9931    0.0311      0.5848    
+no p_v feature        0.0465      0.9878    0.0171      0.7868    
+2 layers              0.0350      0.9926    0.0276      0.6165    
+no LayerNorm          0.0374      0.9922    0.0244      0.7371    

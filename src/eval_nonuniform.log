@@ -1,0 +1,17 @@
+Loading model: cane_model_nonuniform_best.pt
+Loaded 806 non-uniform graphs
+Connected: 264  Disconnected: 542
+
+=== Non-uniform — connected ===
+Model                            n=264   MAE=0.0562  RMSE=0.0715  R2=0.9792  maxErr=0.2809
+Baseline: log2(n)                n=264   MAE=3.0099  RMSE=3.0920  R2=-37.9448  maxErr=4.5341
+Baseline: 0.5log2n               n=264   MAE=0.9824  RMSE=1.1006  R2=-3.9344  maxErr=2.1304
+
+=== Non-uniform — disconnected (aggregated) ===
+Model (aggregated)               n=542   MAE=0.1003  RMSE=0.1201  R2=0.4607  maxErr=0.3451
+
+=== Non-uniform — per-family (connected) ===
+  ba                             n=90    MAE=0.0480  RMSE=0.0608  R2=0.9627  maxErr=0.1811
+  complete_bipartite             n=36    MAE=0.0689  RMSE=0.0775  R2=0.7609  maxErr=0.1355
+  er                             n=108   MAE=0.0601  RMSE=0.0791  R2=0.9748  maxErr=0.2809
+  tree                           n=30    MAE=0.0516  RMSE=0.0645  R2=0.8775  maxErr=0.1526
