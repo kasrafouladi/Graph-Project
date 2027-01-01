@@ -3,20 +3,23 @@
 using namespace std;
 using namespace korner;
 
-static mt19937_64 rng(987654321ULL);
+// Two separate RNGs:
+//   rngGraph : SAME seed as gen_dataset.cpp -> identical graph structures
+//   rngP     : samples Dirichlet p
+static mt19937_64 rngGraph(123456789ULL);
+static mt19937_64 rngP    (987654321ULL);
 
 static vector<double> sampleDirichlet(int n, double alpha) {
     std::gamma_distribution<double> G(alpha, 1.0);
     vector<double> p(n);
     double s = 0.0;
-    for (int i = 0; i < n; ++i) { p[i] = G(rng); s += p[i]; }
+    for (int i = 0; i < n; ++i) { p[i] = G(rngP); s += p[i]; }
     for (double& x : p) x /= s;
     return p;
 }
 
 Graph makeGraph(int n) {
-    Graph g;
-    g.n = n;
+    Graph g; g.n = n;
     g.p = sampleDirichlet(n, 0.5);
     return g;
 }
@@ -30,7 +33,7 @@ Graph erdos(int n, double prob) {
     uniform_real_distribution<double> U(0.0, 1.0);
     for (int i = 0; i < n; ++i)
         for (int j = i + 1; j < n; ++j)
-            if (U(rng) < prob) addEdge(g, i, j);
+            if (U(rngGraph) < prob) addEdge(g, i, j);
     return g;
 }
 
@@ -44,7 +47,7 @@ Graph barabasi(int n, int m) {
         }
     for (int v = m + 1; v < n; ++v) {
         for (int k = 0; k < m; ++k) {
-            int u = repeated[rng() % repeated.size()];
+            int u = repeated[rngGraph() % repeated.size()];
             addEdge(g, v, u);
             repeated.push_back(v); repeated.push_back(u);
         }
@@ -56,7 +59,10 @@ Graph randomTree(int n) {
     Graph g = makeGraph(n);
     if (n <= 1) return g;
     vector<int> deg(n, 1), code(max(0, n - 2));
-    for (int i = 0; i < n - 2; ++i) { code[i] = (int)(rng() % n); deg[code[i]]++; }
+    for (int i = 0; i < n - 2; ++i) {
+        code[i] = (int)(rngGraph() % n);
+        deg[code[i]]++;
+    }
     for (int x : code) {
         int leaf = -1;
         for (int i = 0; i < n; ++i) if (deg[i] == 1) { leaf = i; break; }
@@ -89,24 +95,19 @@ Graph disjointUnion(const vector<Graph>& comps) {
     return g;
 }
 
-// *** FIX: write p values after H, before edges ***
-// Format: family,n,m,H,p_0,p_1,...,p_{n-1},e0_u:e0_v,e1_u:e1_v,...
 void writeRow(ostream& out, const string& fam, const Graph& g) {
     out << fam << ',' << g.n << ',' << g.edges.size() << ','
         << setprecision(12) << g.H;
-    for (int i = 0; i < g.n; ++i) {
+    for (int i = 0; i < g.n; ++i)
         out << ',' << setprecision(12) << g.p[i];
-    }
-    for (size_t i = 0; i < g.edges.size(); ++i) {
+    for (size_t i = 0; i < g.edges.size(); ++i)
         out << ',' << g.edges[i].first << ':' << g.edges[i].second;
-    }
     out << '\n';
 }
 
 int main() {
     ofstream out("korner_dataset_nonuniform.csv");
-    out << "family,n,m,H,p,edges\n";   // header note: p is a series of columns
-
+    out << "family,n,m,H,p,edges\n";
     ExactSolver solver;
 
     auto emit = [&](const string& fam, Graph g) {
@@ -115,6 +116,8 @@ int main() {
         writeRow(out, fam, g);
     };
 
+    // Same loops as gen_dataset.cpp, but with rngGraph for structure
+    // and rngP for p -> identical graph topologies, different p.
     for (int n : {8, 12, 16, 20, 24, 28})
         for (double p : {0.1, 0.2, 0.3, 0.5, 0.7})
             for (int rep = 0; rep < 5; ++rep) emit("er", erdos(n, p));
@@ -131,10 +134,10 @@ int main() {
             emit("complete_bipartite", completeBipartite(a, b));
 
     for (int t = 0; t < 500; ++t) {
-        int k = 2 + (int)(rng() % 4);
+        int k = 2 + (int)(rngGraph() % 4);
         vector<Graph> comps;
         for (int i = 0; i < k; ++i) {
-            Graph c = randomTree(4 + (int)(rng() % 8));
+            Graph c = randomTree(4 + (int)(rngGraph() % 8));
             comps.push_back(c);
         }
         if (comps.size() >= 2) {
@@ -144,6 +147,6 @@ int main() {
         }
     }
 
-    cout << "Non-uniform dataset written to korner_dataset_nonuniform.csv\n";
+    cout << "Non-uniform dataset written (same graphs, different p)\n";
     return 0;
 }

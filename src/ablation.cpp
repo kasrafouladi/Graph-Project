@@ -4,18 +4,15 @@ using namespace std;
 using namespace korner;
 using namespace cane;
 
-// ---------- Ablation-configurable model ----------
+// ---------------- Ablation-configurable model ----------------
 struct AblationGNNImpl : nn::Module {
-    nn::Linear    node_in{nullptr};
+    nn::Linear        node_in{nullptr};
     vector<GraphConv> convs;
-    nn::LayerNorm ln1a{nullptr}, ln2a{nullptr};
-    nn::Linear    mlp1{nullptr}, mlp2{nullptr}, reg{nullptr};
+    nn::LayerNorm     ln1a{nullptr}, ln2a{nullptr};
+    nn::Linear        mlp1{nullptr}, mlp2{nullptr}, reg{nullptr};
 
     int  num_layers;
-    bool use_ratio;
-    bool use_graph_feat;
-    bool use_p_feat;
-    bool use_ln;
+    bool use_ratio, use_graph_feat, use_p_feat, use_ln;
 
     AblationGNNImpl(int64_t in_feat, int64_t hidden,
                     int nl, bool ratio, bool gfeat, bool pfeat, bool ln)
@@ -59,7 +56,7 @@ struct AblationGNNImpl : nn::Module {
 };
 TORCH_MODULE(AblationGNN);
 
-// ---------- Metrics ----------
+// ---------------- Metrics ----------------
 struct Metrics { double mae = 0, rmse = 0, r2 = 0, maxErr = 0; int n = 0; };
 
 static Metrics computeMetrics(const vector<double>& p, const vector<double>& t) {
@@ -79,7 +76,7 @@ static Metrics computeMetrics(const vector<double>& p, const vector<double>& t) 
     return m;
 }
 
-// ---------- CSV loader ----------
+// ---------------- CSV loader ----------------
 static vector<pair<string, Graph>> loadCSV(const string& path) {
     ifstream in(path);
     if (!in) { cerr << "Cannot open " << path << '\n'; exit(1); }
@@ -105,21 +102,19 @@ static vector<pair<string, Graph>> loadCSV(const string& path) {
             if (parts[i].empty()) continue;
             auto c = parts[i].find(':');
             if (c == string::npos) continue;
-            int u = stoi(parts[i].substr(0, c));
-            int v = stoi(parts[i].substr(c + 1));
-            g.edges.push_back({u, v});
+            g.edges.push_back({stoi(parts[i].substr(0, c)),
+                               stoi(parts[i].substr(c + 1))});
         }
         out.push_back({fam, std::move(g)});
     }
     return out;
 }
 
-// Node features with configurable p_v inclusion.
 static torch::Tensor nodeFeat(const Graph& g, bool use_p_feat) {
     auto f = cane::nodeFeatures(g);
     if (use_p_feat) return f;
     auto f2 = f.clone();
-    f2.slice(1, 0, 1).zero_();   // zero the p_v column
+    f2.slice(1, 0, 1).zero_();
     return f2;
 }
 
@@ -129,9 +124,9 @@ static double predictConnected(const Graph& g, AblationGNN& model,
     torch::NoGradGuard ng;
     auto x  = nodeFeat(g, use_p_feat);
     auto ei = cane::edgeIndex(g);
-    auto gf = use_graph_feat ? cane::graphFeatures(g)
-                             : torch::zeros({6},
-                                 torch::TensorOptions().dtype(torch::kFloat32));
+    auto gf = use_graph_feat
+        ? cane::graphFeatures(g)
+        : torch::zeros({6}, torch::TensorOptions().dtype(torch::kFloat32));
     auto raw = model->forward(x, ei, gf).item<double>();
     double log2n = std::log2((double)g.n);
     return use_ratio ? raw * log2n : raw;
@@ -154,8 +149,7 @@ static double predictAggregated(const Graph& g, AblationGNN& model,
         auto ei = cane::edgeIndex(sub);
         auto gf = use_graph_feat
             ? cane::graphFeatures(sub)
-            : torch::zeros({6},
-                torch::TensorOptions().dtype(torch::kFloat32));
+            : torch::zeros({6}, torch::TensorOptions().dtype(torch::kFloat32));
         auto raw = model->forward(x, ei, gf).item<double>();
         double log2n = std::log2((double)sub.n);
         double h = use_ratio ? raw * log2n : raw;
@@ -164,7 +158,6 @@ static double predictAggregated(const Graph& g, AblationGNN& model,
     return total;
 }
 
-// Filename-safe version of a variant name.
 static string slug(const string& s) {
     string r;
     for (char c : s) r += (c == ' ' ? '_' : c);
@@ -174,30 +167,44 @@ static string slug(const string& s) {
 struct Variant {
     string name;
     int  num_layers;
-    bool use_ratio;
-    bool use_graph_feat;
-    bool use_p_feat;
-    bool use_ln;
+    bool use_ratio, use_graph_feat, use_p_feat, use_ln;
 };
 
-int main() {
+int main(int argc, char** argv) {
+    int seed = (argc >= 2) ? atoi(argv[1]) : 42;
+    torch::manual_seed(seed);
+    cout << "seed = " << seed << '\n';
+
     auto all = loadCSV("korner_dataset.csv");
-    vector<Graph> connected, disconnected;
+    vector<pair<string, Graph>> connected, disconnected;
     for (auto& [fam, g] : all) {
         auto comps = connectedComponents(g.n, g.edges);
-        if (comps.size() == 1) connected.push_back(g);
-        else                   disconnected.push_back(g);
+        if (comps.size() == 1) connected.push_back({fam, g});
+        else                   disconnected.push_back({fam, g});
     }
     cout << "Connected: " << connected.size()
          << "  Disconnected: " << disconnected.size() << '\n';
 
-    vector<Graph> items;
-    for (auto& g : connected) if (g.n >= 2) items.push_back(g);
-    shuffle(items.begin(), items.end(), mt19937(12345));
-    size_t split = (size_t)(0.85 * items.size());
-    vector<Graph> train(items.begin(), items.begin() + split);
-    vector<Graph> val  (items.begin() + split, items.end());
-    cout << "Train: " << train.size() << "  Val: " << val.size() << '\n';
+    // ---- Same fixed split ----
+    shuffle(connected.begin(), connected.end(), mt19937(12345));
+    size_t n_test = 42, n_val = 40;
+    size_t n_train = connected.size() - n_test - n_val;
+
+    vector<pair<string, Graph>> trainG(
+        connected.begin(), connected.begin() + n_train);
+    vector<pair<string, Graph>> valG(
+        connected.begin() + n_train,
+        connected.begin() + n_train + n_val);
+    vector<pair<string, Graph>> testG(
+        connected.begin() + n_train + n_val, connected.end());
+
+    vector<Graph> trainItems, valItems, testItems;
+    for (auto& [fam, g] : trainG) if (g.n >= 2) trainItems.push_back(g);
+    for (auto& [fam, g] : valG)   if (g.n >= 2) valItems.push_back(g);
+    for (auto& [fam, g] : testG)  if (g.n >= 2) testItems.push_back(g);
+    cout << "Split: train=" << trainItems.size()
+         << "  val=" << valItems.size()
+         << "  test=" << testItems.size() << '\n';
 
     vector<Variant> variants = {
         {"full CANE",         4, true,  true,  true,  true},
@@ -210,12 +217,16 @@ int main() {
 
     cout << "\n";
     cout << left << setw(22) << "variant"
-         << setw(12) << "conn MAE" << setw(10) << "conn R2"
+         << setw(12) << "test MAE" << setw(10) << "test R2"
          << setw(12) << "disc MAE" << setw(10) << "disc R2" << '\n';
     cout << string(66, '-') << '\n';
 
+    ofstream summary("ablation_seed" + to_string(seed) + "_summary.txt");
+    summary << "seed " << seed << '\n';
+
     for (auto& v : variants) {
-        string ckpt = "ablation_" + slug(v.name) + "_best.pt";
+        string ckpt = "ablation_" + slug(v.name) + "_seed"
+                    + to_string(seed) + ".pt";
         AblationGNN model(4, 128, v.num_layers, v.use_ratio,
                           v.use_graph_feat, v.use_p_feat, v.use_ln);
         auto opt = std::make_unique<torch::optim::Adam>(
@@ -226,8 +237,7 @@ int main() {
 
         for (int epoch = 0; epoch < EPOCHS; ++epoch) {
             model->train();
-            double trainLoss = 0.0;
-            for (auto& g : train) {
+            for (auto& g : trainItems) {
                 auto x  = nodeFeat(g, v.use_p_feat);
                 auto ei = cane::edgeIndex(g);
                 auto gf = v.use_graph_feat
@@ -237,20 +247,18 @@ int main() {
                 auto pred = model->forward(x, ei, gf);
                 double log2n = std::log2((double)g.n);
                 float target = v.use_ratio ? (float)(g.H / log2n)
-                                           : (float)g.H;
+                                            : (float)g.H;
                 auto loss = torch::mse_loss(pred,
                     torch::tensor(target,
                         torch::TensorOptions().dtype(torch::kFloat32)));
                 opt->zero_grad(); loss.backward(); opt->step();
-                trainLoss += loss.item<double>();
             }
-            trainLoss /= std::max<size_t>(1, train.size());
 
             model->eval();
             double valLoss = 0.0;
             {
                 torch::NoGradGuard ng;
-                for (auto& g : val) {
+                for (auto& g : valItems) {
                     auto x  = nodeFeat(g, v.use_p_feat);
                     auto ei = cane::edgeIndex(g);
                     auto gf = v.use_graph_feat
@@ -260,12 +268,12 @@ int main() {
                     auto pred = model->forward(x, ei, gf);
                     double log2n = std::log2((double)g.n);
                     float target = v.use_ratio ? (float)(g.H / log2n)
-                                               : (float)g.H;
+                                                : (float)g.H;
                     valLoss += torch::mse_loss(pred,
                         torch::tensor(target,
                             torch::TensorOptions().dtype(torch::kFloat32))).item<double>();
                 }
-                valLoss /= std::max<size_t>(1, val.size());
+                valLoss /= std::max<size_t>(1, valItems.size());
             }
             if (valLoss < best_val) {
                 best_val = valLoss;
@@ -273,30 +281,36 @@ int main() {
             }
         }
 
-        // Load best and evaluate
         torch::load(model, ckpt);
         model->eval();
 
         vector<double> tc, pc, td, pd;
-        for (auto& g : connected) {
-            if (g.n < 2) continue;
+        for (auto& g : testItems) {
             tc.push_back(g.H);
             pc.push_back(predictConnected(g, model, v.use_ratio,
                                           v.use_graph_feat, v.use_p_feat));
         }
-        for (auto& g : disconnected) {
+        for (auto& [fam, g] : disconnected) {
             td.push_back(g.H);
             pd.push_back(predictAggregated(g, model, v.use_ratio,
                                            v.use_graph_feat, v.use_p_feat));
         }
         auto mc = computeMetrics(pc, tc);
         auto md = computeMetrics(pd, td);
+
         cout << left << setw(22) << v.name
              << setw(12) << fixed << setprecision(4) << mc.mae
              << setw(10) << mc.r2
              << setw(12) << md.mae
              << setw(10) << md.r2 << '\n' << flush;
-    }
 
+        summary << v.name
+                << " test_mae=" << mc.mae
+                << " test_r2=" << mc.r2
+                << " disc_mae=" << md.mae
+                << " disc_r2=" << md.r2 << '\n';
+    }
+    summary.close();
+    cout << "\nSummary written to ablation_seed" << seed << "_summary.txt\n";
     return 0;
 }

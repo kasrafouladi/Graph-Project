@@ -5,11 +5,11 @@ using namespace std;
 using namespace korner;
 using namespace cane;
 
+// ---------------- CSV loader ----------------
 static vector<Graph> loadCSV(const string& path) {
     ifstream in(path);
     if (!in) { cerr << "Cannot open " << path << '\n'; exit(1); }
-    string line;
-    getline(in, line);
+    string line; getline(in, line);
     vector<Graph> out;
     while (getline(in, line)) {
         if (line.empty()) continue;
@@ -30,9 +30,8 @@ static vector<Graph> loadCSV(const string& path) {
             if (parts[i].empty()) continue;
             auto c = parts[i].find(':');
             if (c == string::npos) continue;
-            int u = stoi(parts[i].substr(0, c));
-            int v = stoi(parts[i].substr(c + 1));
-            g.edges.push_back({u, v});
+            g.edges.push_back({stoi(parts[i].substr(0, c)),
+                               stoi(parts[i].substr(c + 1))});
         }
         out.push_back(std::move(g));
     }
@@ -76,91 +75,78 @@ static double predictAggregated(const Graph& g, ComponentGNN& model) {
     return total;
 }
 
-struct Metrics {
-    double mae = 0, rmse = 0, r2 = 0, maxErr = 0;
-    int n = 0;
-};
+struct Metrics { double mae = 0, rmse = 0, r2 = 0, maxErr = 0; int n = 0; };
 
-static Metrics computeMetrics(const vector<double>& pred,
-                              const vector<double>& truth) {
-    Metrics m;
-    m.n = (int)pred.size();
-    if (m.n == 0) return m;
-    double mean = 0, sumAbs = 0, sumSq = 0, maxE = 0;
-    for (double y : truth) mean += y;
-    mean /= m.n;
-    double ssTot = 0;
+static Metrics computeMetrics(const vector<double>& p, const vector<double>& t) {
+    Metrics m; m.n = (int)p.size(); if (m.n == 0) return m;
+    double mean = 0, sa = 0, ss = 0, mx = 0;
+    for (double y : t) mean += y; mean /= m.n;
+    double st = 0;
     for (int i = 0; i < m.n; ++i) {
-        double e = pred[i] - truth[i];
-        sumAbs += std::fabs(e);
-        sumSq  += e * e;
-        maxE = std::max(maxE, std::fabs(e));
-        ssTot += (truth[i] - mean) * (truth[i] - mean);
+        double e = p[i] - t[i];
+        sa += fabs(e); ss += e * e;
+        mx = max(mx, fabs(e));
+        st += (t[i] - mean) * (t[i] - mean);
     }
-    m.mae    = sumAbs / m.n;
-    m.rmse   = std::sqrt(sumSq / m.n);
-    m.maxErr = maxE;
-    m.r2     = (ssTot > 0) ? 1.0 - sumSq / ssTot : 0.0;
+    m.mae = sa / m.n; m.rmse = sqrt(ss / m.n);
+    m.maxErr = mx;
+    m.r2 = (st > 0) ? 1.0 - ss / st : 0.0;
     return m;
 }
 
-static const string CKPT_MODEL = "cane_model.pt";
-static const string CKPT_OPT   = "cane_opt.pt";
-static const string CKPT_META  = "cane_meta.pt";
-static const string BEST_MODEL = "cane_best.pt";
+int main(int argc, char** argv) {
+    int seed = (argc >= 2) ? atoi(argv[1]) : 42;
+    torch::manual_seed(seed);
+    cout << "Model init seed = " << seed << '\n';
 
-int main() {
     auto graphs = loadCSV("korner_dataset.csv");
     cout << "Loaded " << graphs.size() << " graphs\n";
 
+    // ---- Decompose into connected / disconnected ----
     vector<Graph> connected, disconnected;
     for (auto& g : graphs) {
         auto comps = connectedComponents(g.n, g.edges);
         if (comps.size() == 1) connected.push_back(g);
         else                   disconnected.push_back(g);
     }
-    cout << "Connected:    " << connected.size()    << "\n";
-    cout << "Disconnected: " << disconnected.size() << " (validation only)\n";
+    cout << "Connected:    " << connected.size() << "\n";
+    cout << "Disconnected: " << disconnected.size() << " (held-out test)\n";
 
-    vector<Item> connItems;
-    connItems.reserve(connected.size());
-    for (auto& g : connected)
-        if (g.n >= 2) connItems.push_back(makeItem(g));
+    // ---- Fixed 3-way split: shuffle, then 180 / 40 / 42 ----
+    shuffle(connected.begin(), connected.end(), mt19937(12345));
+    size_t n_test  = 42;
+    size_t n_val   = 40;
+    size_t n_train = connected.size() - n_test - n_val;
+    cout << "Split: train=" << n_train << "  val=" << n_val
+         << "  test=" << n_test << '\n';
 
-    shuffle(connItems.begin(), connItems.end(), mt19937(12345));
-    size_t split = (size_t)(0.85 * connItems.size());
-    vector<Item> train(connItems.begin(), connItems.begin() + split);
-    vector<Item> valConn(connItems.begin() + split, connItems.end());
-    cout << "Train: " << train.size() << "  Val: " << valConn.size() << "\n" << flush;
+    auto buildItems = [](const vector<Graph>& gs) {
+        vector<Item> out;
+        for (auto& g : gs) if (g.n >= 2) out.push_back(makeItem(g));
+        return out;
+    };
+    vector<Item> train = buildItems(
+        vector<Graph>(connected.begin(), connected.begin() + n_train));
+    vector<Item> val   = buildItems(
+        vector<Graph>(connected.begin() + n_train,
+                      connected.begin() + n_train + n_val));
+    vector<Item> test  = buildItems(
+        vector<Graph>(connected.begin() + n_train + n_val,
+                      connected.end()));
+    cout << "Items: train=" << train.size() << "  val=" << val.size()
+         << "  test=" << test.size() << '\n' << flush;
 
     ComponentGNN model(4, 128, 6);
     auto opt = std::make_unique<torch::optim::Adam>(
-        model->parameters(),
-        torch::optim::AdamOptions(1e-3));
+        model->parameters(), torch::optim::AdamOptions(1e-3));
 
-    int    start_epoch = 0;
-    double best_val    = numeric_limits<double>::infinity();
+    string ckptBest = "cane_best_seed" + to_string(seed) + ".pt";
+    string ckptLast = "cane_last_seed" + to_string(seed) + ".pt";
 
-    bool has_ckpt = filesystem::exists(CKPT_MODEL) &&
-                    filesystem::exists(CKPT_OPT)   &&
-                    filesystem::exists(CKPT_META);
-    if (has_ckpt) {
-        cout << "Found checkpoint, loading...\n";
-        torch::load(model, CKPT_MODEL);
-        torch::load(*opt, CKPT_OPT);
-        torch::Tensor meta;
-        torch::load(meta, CKPT_META);
-        start_epoch = (int)meta[0].item<double>() + 1;
-        best_val    = meta[1].item<double>();
-        cout << "Resuming at epoch " << start_epoch
-             << "  (best_val = " << fixed << setprecision(8) << best_val << ")\n" << flush;
-    } else {
-        cout << "No checkpoint, starting from epoch 0\n" << flush;
-    }
-
+    double best_val = numeric_limits<double>::infinity();
     const int EPOCHS = 200;
 
-    for (int epoch = start_epoch; epoch < EPOCHS; ++epoch) {
+    for (int epoch = 0; epoch < EPOCHS; ++epoch) {
         model->train();
         double trainLoss = 0.0;
         for (auto& it : train) {
@@ -168,9 +154,7 @@ int main() {
             auto target = torch::tensor(it.ratio,
                 torch::TensorOptions().dtype(torch::kFloat32));
             auto loss = torch::mse_loss(pred, target);
-            opt->zero_grad();
-            loss.backward();
-            opt->step();
+            opt->zero_grad(); loss.backward(); opt->step();
             trainLoss += loss.item<double>();
         }
         trainLoss /= std::max<size_t>(1, train.size());
@@ -179,80 +163,70 @@ int main() {
         double valLoss = 0.0;
         {
             torch::NoGradGuard ng;
-            for (auto& it : valConn) {
+            for (auto& it : val) {
                 auto pred = model->forward(it.x, it.edge_index, it.gfeat);
                 auto target = torch::tensor(it.ratio,
                     torch::TensorOptions().dtype(torch::kFloat32));
                 valLoss += torch::mse_loss(pred, target).item<double>();
             }
-            valLoss /= std::max<size_t>(1, valConn.size());
+            valLoss /= std::max<size_t>(1, val.size());
         }
-
-        bool is_best = valLoss < best_val;
-        if (is_best) {
+        if (valLoss < best_val) {
             best_val = valLoss;
-            torch::save(model, BEST_MODEL);
+            torch::save(model, ckptBest);
         }
-
-        torch::save(model, CKPT_MODEL);
-        torch::save(*opt, CKPT_OPT);
-        vector<double> meta_v = {(double)epoch, best_val};
-        torch::save(torch::tensor(meta_v), CKPT_META);
-
-        if (epoch % 5 == 0 || epoch == EPOCHS - 1 || is_best) {
+        if (epoch % 10 == 0 || epoch == EPOCHS - 1)
             cout << "epoch " << setw(3) << epoch
                  << "  train " << fixed << setprecision(6) << trainLoss
-                 << "  val "   << valLoss
-                 << (is_best ? "  [BEST]" : "") << '\n' << flush;
-        }
+                 << "  val "   << valLoss << '\n' << flush;
     }
+    torch::save(model, ckptLast);
 
-    cout << "\nFinal model: " << CKPT_MODEL << '\n';
-    cout << "Best  model: " << BEST_MODEL
-         << "  (best_val = " << fixed << setprecision(8) << best_val << ")\n";
-
-    // ============================================================
-    // Additivity check — uses BEST model, clean metrics
-    // ============================================================
-    torch::load(model, BEST_MODEL);
+    // ---- Load best and evaluate ----
+    torch::load(model, ckptBest);
     model->eval();
+    cout << "\nBest val loss = " << fixed << setprecision(6) << best_val << '\n';
 
-    cout << "\n=== Additivity check on " << disconnected.size()
-         << " disconnected graphs (using best model) ===\n";
+    // ---- TEST (connected, held-out 42) ----
+    vector<double> t_test, p_test;
+    for (auto& it : test) {
+        torch::NoGradGuard ng;
+        auto r = model->forward(it.x, it.edge_index, it.gfeat).item<double>();
+        p_test.push_back(r * it.log2n);
+        t_test.push_back(it.H);
+    }
+    Metrics mTest = computeMetrics(p_test, t_test);
+    cout << "\n=== TEST connected (held-out " << test.size() << ") ===\n";
+    cout << "MAE  = " << fixed << setprecision(4) << mTest.mae  << '\n'
+         << "RMSE = " << mTest.rmse << '\n'
+         << "R2   = " << mTest.r2   << '\n'
+         << "max  = " << mTest.maxErr << '\n';
 
-    vector<double> pred_d, truth_d;
-    vector<pair<double,double>> items_d;
+    // ---- Disconnected (544, held-out) ----
+    vector<double> t_disc, p_disc;
     for (auto& g : disconnected) {
-        double p = predictAggregated(g, model);
-        pred_d.push_back(p);
-        truth_d.push_back(g.H);
-        items_d.push_back({p, g.H});
+        p_disc.push_back(predictAggregated(g, model));
+        t_disc.push_back(g.H);
     }
+    Metrics mDisc = computeMetrics(p_disc, t_disc);
+    cout << "\n=== Disconnected (held-out " << disconnected.size() << ") ===\n";
+    cout << "MAE  = " << fixed << setprecision(4) << mDisc.mae  << '\n'
+         << "RMSE = " << mDisc.rmse << '\n'
+         << "R2   = " << mDisc.r2   << '\n'
+         << "max  = " << mDisc.maxErr << '\n';
 
-    Metrics m = computeMetrics(pred_d, truth_d);
-    cout << fixed << setprecision(6)
-         << "MAE  = " << m.mae    << "\n"
-         << "RMSE = " << m.rmse   << "\n"
-         << "R2   = " << m.r2     << "\n"
-         << "max  = " << m.maxErr << "\n";
-
-    // Top-10 worst predictions
-    vector<tuple<double, int, double, double>> worst;
-    for (size_t i = 0; i < disconnected.size(); ++i) {
-        double e = std::fabs(pred_d[i] - truth_d[i]);
-        worst.push_back({e, disconnected[i].n, truth_d[i], pred_d[i]});
-    }
-    sort(worst.begin(), worst.end(),
-         [](auto& a, auto& b) { return get<0>(a) > get<0>(b); });
-
-    cout << "\nTop-10 worst predictions:\n";
-    for (int i = 0; i < min((int)worst.size(), 10); ++i) {
-        auto [e, n, t, p] = worst[i];
-        cout << "  n=" << setw(2) << n
-             << "  truth=" << fixed << setprecision(4) << t
-             << "  pred="  << p
-             << "  |err|=" << e << "\n";
-    }
-
+    // ---- Write per-seed summary ----
+    ofstream sum("cane_seed" + to_string(seed) + "_summary.txt");
+    sum << "seed " << seed << '\n'
+        << "test_connected_mae " << mTest.mae << '\n'
+        << "test_connected_rmse " << mTest.rmse << '\n'
+        << "test_connected_r2 " << mTest.r2 << '\n'
+        << "test_connected_max " << mTest.maxErr << '\n'
+        << "disconnected_mae " << mDisc.mae << '\n'
+        << "disconnected_rmse " << mDisc.rmse << '\n'
+        << "disconnected_r2 " << mDisc.r2 << '\n'
+        << "disconnected_max " << mDisc.maxErr << '\n';
+    sum.close();
+    cout << "\nSummary written to cane_seed" << seed << "_summary.txt\n";
     return 0;
 }
